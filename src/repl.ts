@@ -8,6 +8,11 @@ import {
   type ProviderName,
   PERMISSION_MODES,
   PERMISSION_MODE_LABELS,
+  PROVIDER_LABELS,
+  CLAUDE_MODELS,
+  OPENAI_MODELS,
+  GEMINI_MODELS,
+  OLLAMA_MODELS,
 } from './provider';
 
 const TOOL_ICONS: Record<string, string> = {
@@ -21,6 +26,12 @@ const TOOL_ICONS: Record<string, string> = {
   git_diff: '🌿',
   git_commit: '🌿',
   git_log: '🌿',
+  start_background: '🚀',
+  stop_background: '🛑',
+  list_background: '📋',
+  get_background_output: '📜',
+  list_containers: '🐳',
+  container_logs: '🐳',
 };
 
 function toolIcon(name: string): string {
@@ -30,30 +41,35 @@ function toolIcon(name: string): string {
 function printHelp(): void {
   console.log('');
   console.log(chalk.bold('Available commands:'));
-  console.log(`  ${chalk.cyan('/help')}              Show this help message`);
-  console.log(`  ${chalk.cyan('/clear')}             Clear conversation history`);
-  console.log(`  ${chalk.cyan('/cwd')}               Show current working directory`);
-  console.log(`  ${chalk.cyan('/model')}             Show current model/provider`);
-  console.log(`  ${chalk.cyan('/model <p>:<m>')}     Switch provider and model (e.g. /model openai:gpt-4o)`);
-  console.log(`  ${chalk.cyan('/model <m>')}         Switch model for current provider (e.g. /model gpt-4o)`);
-  console.log(`  ${chalk.cyan('/exit')}              Exit the program`);
+  console.log(`  ${chalk.cyan('/help')}                    Show this help message`);
+  console.log(`  ${chalk.cyan('/clear')}                   Clear conversation history`);
+  console.log(`  ${chalk.cyan('/cwd')}                     Show current working directory`);
+  console.log(`  ${chalk.cyan('/model')}                   Show current model/provider`);
+  console.log(`  ${chalk.cyan('/model <p>:<m>')}           Switch provider and model (e.g. /model gemini:gemini-2.0-flash)`);
+  console.log(`  ${chalk.cyan('/model <m>')}               Switch model for current provider`);
+  console.log(`  ${chalk.cyan('/models')}                  List available models for current provider`);
+  console.log(`  ${chalk.cyan('/sessions')}                List active shell sessions`);
+  console.log(`  ${chalk.cyan('/procs')}                   List background processes`);
+  console.log(`  ${chalk.cyan('/exit')}                    Exit the program`);
   console.log('');
   console.log(chalk.bold('Permission modes') + chalk.dim(' (Shift+Tab to cycle):'));
-  console.log(`  ${chalk.green('always-allow')}       Execute all tools without asking`);
-  console.log(`  ${chalk.yellow('allow-commands')}     Ask only for write/destructive tools`);
-  console.log(`  ${chalk.red('always-ask')}         Ask before every tool execution`);
+  console.log(`  ${chalk.green('always-allow')}            Execute all tools without asking`);
+  console.log(`  ${chalk.yellow('allow-commands')}          Ask only for write/destructive tools`);
+  console.log(`  ${chalk.red('always-ask')}              Ask before every tool execution`);
   console.log('');
-  console.log(chalk.bold('Available tools:'));
-  console.log(`  ${chalk.yellow('read_file')}         Read file contents`);
-  console.log(`  ${chalk.yellow('write_file')}        Create or overwrite a file`);
-  console.log(`  ${chalk.yellow('edit_file')}         String-replace edit a file`);
-  console.log(`  ${chalk.yellow('list_directory')}    List directory contents`);
-  console.log(`  ${chalk.yellow('run_shell')}         Execute shell commands`);
-  console.log(`  ${chalk.yellow('search_files')}      Grep/regex search across files`);
-  console.log(`  ${chalk.yellow('git_status')}        Show git status`);
-  console.log(`  ${chalk.yellow('git_diff')}          Show git diff`);
-  console.log(`  ${chalk.yellow('git_commit')}        Stage and commit changes`);
-  console.log(`  ${chalk.yellow('git_log')}           Show commit history`);
+  console.log(chalk.bold('Providers:'));
+  console.log(`  ${chalk.yellow('claude')}   Anthropic Claude (requires ANTHROPIC_API_KEY)`);
+  console.log(`  ${chalk.yellow('openai')}   OpenAI GPT models (requires OPENAI_API_KEY)`);
+  console.log(`  ${chalk.yellow('gemini')}   Google Gemini (requires GEMINI_API_KEY)`);
+  console.log(`  ${chalk.yellow('ollama')}   Local Ollama models (no key required)`);
+  console.log('');
+  console.log(chalk.bold('Shell tools:'));
+  console.log(`  ${chalk.yellow('run_shell')}         Run a command (add session_id for persistent env)`);
+  console.log(`  ${chalk.yellow('start_background')}  Start a long-running background process`);
+  console.log(`  ${chalk.yellow('stop_background')}   Stop a background process`);
+  console.log(`  ${chalk.yellow('list_background')}   List background processes`);
+  console.log(`  ${chalk.yellow('list_containers')}   List running Docker containers`);
+  console.log(`  ${chalk.yellow('container_logs')}    Get logs from a Docker container`);
   console.log('');
 }
 
@@ -69,13 +85,16 @@ function permissionModeColor(mode: PermissionMode): string {
   return chalk.red(PERMISSION_MODE_LABELS[mode]);
 }
 
+function providerLabel(provider: ProviderName): string {
+  return PROVIDER_LABELS[provider] ?? provider;
+}
+
 function printBanner(model: string, provider: ProviderName, permMode: PermissionMode): void {
-  const providerLabel = provider === 'openai' ? 'OpenAI' : 'Claude';
   console.log('');
   console.log(chalk.bold.blue('  ███╗   ██╗ ██████╗ ██████╗ '));
   console.log(chalk.bold.blue('  ████╗  ██║██╔════╝██╔════╝ '));
   console.log(chalk.bold.blue('  ██╔██╗ ██║██║     ██║      ') + chalk.bold.white(' NCC CLI'));
-  console.log(chalk.bold.blue('  ██║╚██╗██║██║     ██║      ') + chalk.dim(` Model: ${model} (${providerLabel})`));
+  console.log(chalk.bold.blue('  ██║╚██╗██║██║     ██║      ') + chalk.dim(` Model: ${model} (${providerLabel(provider)})`));
   console.log(chalk.bold.blue('  ██║ ╚████║╚██████╗╚██████╗ ') + chalk.dim(` cwd: ${process.cwd()}`));
   console.log(chalk.bold.blue('  ╚═╝  ╚═══╝ ╚═════╝ ╚═════╝ ') + chalk.dim(' Mode: ') + permissionModeColor(permMode) + chalk.dim(' [Shift+Tab to cycle]'));
   console.log('');
@@ -109,7 +128,6 @@ export async function startRepl(agent: Agent): Promise<void> {
   // Shift+Tab cycles through permission modes
   process.stdin.on('keypress', (_ch: string | undefined, key: { name?: string; shift?: boolean; sequence?: string } | undefined) => {
     if (!key) return;
-    // Shift+Tab sends ESC [ Z sequence
     if ((key.name === 'tab' && key.shift) || key.sequence === '\u001b[Z') {
       const modes = PERMISSION_MODES;
       const current = agent.getPermissionMode();
@@ -143,7 +161,6 @@ export async function startRepl(agent: Agent): Promise<void> {
     }
 
     userInput = userInput.trim();
-
     if (!userInput) continue;
 
     // Handle REPL commands
@@ -169,12 +186,50 @@ export async function startRepl(agent: Agent): Promise<void> {
         case '/help':
           printHelp();
           break;
+        case '/models':
+          await handleListModels(agent);
+          break;
+        case '/sessions': {
+          const { shellManager } = await import('./shell/manager');
+          const sessions = shellManager.listSessions();
+          if (sessions.length === 0) {
+            console.log(chalk.dim('No active shell sessions.'));
+          } else {
+            console.log('');
+            console.log(chalk.bold('Active shell sessions:'));
+            for (const s of sessions) {
+              const status = s.dead ? chalk.red('dead') : chalk.green('alive');
+              console.log(`  ${chalk.cyan(s.id)}  ${status}  cwd: ${chalk.dim(s.cwd)}`);
+            }
+            console.log('');
+          }
+          break;
+        }
+        case '/procs': {
+          const { bgManager } = await import('./shell/background');
+          const procs = bgManager.list();
+          if (procs.length === 0) {
+            console.log(chalk.dim('No background processes.'));
+          } else {
+            console.log('');
+            console.log(chalk.bold('Background processes:'));
+            for (const p of procs) {
+              const statusColor =
+                p.status === 'running'
+                  ? chalk.green(p.status)
+                  : p.status === 'exited'
+                    ? chalk.dim(p.status)
+                    : chalk.red(p.status);
+              console.log(`  ${chalk.cyan(p.id)}  ${statusColor}  pid:${p.pid}  ${chalk.dim(p.command)}`);
+            }
+            console.log('');
+          }
+          break;
+        }
         case '/model': {
           if (parts.length === 1) {
-            // Show current
-            const providerLabel = agent.getProviderName() === 'openai' ? 'OpenAI' : 'Claude';
-            console.log(chalk.dim(`Current model: ${chalk.bold(agent.getModel())} (${providerLabel})`));
-            console.log(chalk.dim('Usage: /model openai:gpt-4o  or  /model claude-sonnet-4-5'));
+            console.log(chalk.dim(`Current model: ${chalk.bold(agent.getModel())} (${providerLabel(agent.getProviderName())})`));
+            console.log(chalk.dim('Usage: /model gemini:gemini-2.0-flash  or  /model qwen2.5-coder:latest'));
           } else {
             const arg = parts[1];
             await handleModelSwitch(agent, arg);
@@ -207,28 +262,60 @@ export async function startRepl(agent: Agent): Promise<void> {
   }
 }
 
-async function handleModelSwitch(agent: Agent, arg: string): Promise<void> {
-  // Format: "openai:gpt-4o" or just "gpt-4o"
-  const colonIdx = arg.indexOf(':');
-  if (colonIdx !== -1) {
-    const providerStr = arg.slice(0, colonIdx).toLowerCase();
-    const modelName = arg.slice(colonIdx + 1);
+async function handleListModels(agent: Agent): Promise<void> {
+  const provider = agent.getProviderName();
+  console.log('');
+  console.log(chalk.bold(`Available models for ${providerLabel(provider)}:`));
 
-    if (providerStr !== 'claude' && providerStr !== 'openai') {
-      console.log(chalk.yellow(`Unknown provider: ${providerStr}. Use "claude" or "openai".`));
-      return;
+  if (provider === 'ollama') {
+    const { getOllamaHost } = await import('./config');
+    const { listOllamaModels } = await import('./ollama');
+    const host = getOllamaHost();
+    process.stdout.write(chalk.dim('  Fetching from Ollama...'));
+    const models = await listOllamaModels(host);
+    process.stdout.write('\r' + ' '.repeat(40) + '\r');
+    if (models.length === 0) {
+      console.log(chalk.yellow(`  No models found at ${host}. Pull one with: ollama pull qwen2.5-coder`));
+    } else {
+      for (const m of models) {
+        const current = m === agent.getModel() ? chalk.green(' ← current') : '';
+        console.log(`  ${chalk.yellow(m)}${current}`);
+      }
     }
-    const provider = providerStr as ProviderName;
+  } else {
+    const modelList =
+      provider === 'openai' ? OPENAI_MODELS
+      : provider === 'gemini' ? GEMINI_MODELS
+      : CLAUDE_MODELS;
 
-    // Dynamically initialize the new provider
-    const { newProvider, newModel } = await initProvider(provider, modelName);
-    if (!newProvider) return;
+    for (const m of modelList) {
+      const current = m === agent.getModel() ? chalk.green(' ← current') : '';
+      console.log(`  ${chalk.yellow(m)}${current}`);
+    }
+  }
+  console.log('');
+  console.log(chalk.dim('Switch with: /model <model-name>'));
+  console.log('');
+}
 
-    agent.setProvider(newProvider, provider, newModel);
-    console.log(chalk.green(`Switched to ${provider === 'openai' ? 'OpenAI' : 'Claude'}: ${newModel}`));
+async function handleModelSwitch(agent: Agent, arg: string): Promise<void> {
+  const colonIdx = arg.indexOf(':');
+
+  // Detect "provider:model" format — but be careful of Ollama "name:tag" models like "qwen2.5:latest"
+  // Strategy: if text before first colon is a known provider name, treat it as provider:model
+  const beforeColon = colonIdx !== -1 ? arg.slice(0, colonIdx).toLowerCase() : '';
+  const knownProviders: ProviderName[] = ['claude', 'openai', 'gemini', 'ollama'];
+
+  if (colonIdx !== -1 && knownProviders.includes(beforeColon as ProviderName)) {
+    const newProvider = beforeColon as ProviderName;
+    const modelName = arg.slice(colonIdx + 1);
+    const { newProvider: newProviderInstance, newModel } = await initProvider(newProvider, modelName);
+    if (!newProviderInstance) return;
+    agent.setProvider(newProviderInstance, newProvider, newModel);
+    console.log(chalk.green(`Switched to ${providerLabel(newProvider)}: ${newModel}`));
     console.log(chalk.dim('(Conversation history cleared due to provider switch)'));
   } else {
-    // Just a model name change, keep current provider
+    // Plain model name (possibly with tag like "qwen2.5:latest") — keep current provider
     agent.setModel(arg);
     console.log(chalk.green(`Model switched to: ${arg}`));
   }
@@ -238,20 +325,55 @@ async function initProvider(
   provider: ProviderName,
   model: string,
 ): Promise<{ newProvider: import('./provider').LLMProvider | null; newModel: string }> {
-  if (provider === 'openai') {
-    const { initOpenAIClient, OpenAIProvider } = await import('./openai');
-    const { ensureOpenAIApiKey } = await import('./config');
-    try {
-      const apiKey = await ensureOpenAIApiKey();
-      initOpenAIClient(apiKey);
-    } catch {
-      console.error(chalk.red('Failed to initialize OpenAI client.'));
-      return { newProvider: null, newModel: model };
+  const { getDefaultModel } = await import('./provider');
+  const resolvedModel = model || getDefaultModel(provider);
+
+  switch (provider) {
+    case 'openai': {
+      const { initOpenAIClient, OpenAIProvider } = await import('./openai');
+      const { ensureOpenAIApiKey } = await import('./config');
+      try {
+        const apiKey = await ensureOpenAIApiKey();
+        initOpenAIClient(apiKey);
+      } catch {
+        console.error(chalk.red('Failed to initialize OpenAI client.'));
+        return { newProvider: null, newModel: resolvedModel };
+      }
+      return { newProvider: new OpenAIProvider(), newModel: resolvedModel };
     }
-    return { newProvider: new OpenAIProvider(), newModel: model || 'gpt-4o' };
-  } else {
-    const { AnthropicProvider } = await import('./anthropic');
-    return { newProvider: new AnthropicProvider(), newModel: model || 'claude-sonnet-4-5' };
+    case 'gemini': {
+      const { GeminiProvider } = await import('./gemini');
+      const { ensureGeminiApiKey } = await import('./config');
+      try {
+        const apiKey = await ensureGeminiApiKey();
+        return { newProvider: new GeminiProvider(apiKey), newModel: resolvedModel };
+      } catch {
+        console.error(chalk.red('Failed to initialize Gemini client.'));
+        return { newProvider: null, newModel: resolvedModel };
+      }
+    }
+    case 'ollama': {
+      const { OllamaProvider, isOllamaAvailable } = await import('./ollama');
+      const { getOllamaHost } = await import('./config');
+      const host = getOllamaHost();
+      const available = await isOllamaAvailable(host);
+      if (!available) {
+        console.error(chalk.red(`Ollama is not reachable at ${host}.`));
+        return { newProvider: null, newModel: resolvedModel };
+      }
+      return { newProvider: new OllamaProvider(host), newModel: resolvedModel };
+    }
+    default: {
+      const { AnthropicProvider, initClient } = await import('./anthropic');
+      const { ensureAnthropicApiKey } = await import('./config');
+      try {
+        const apiKey = await ensureAnthropicApiKey();
+        initClient(apiKey);
+      } catch {
+        // Already initialized
+      }
+      return { newProvider: new AnthropicProvider(), newModel: resolvedModel };
+    }
   }
 }
 

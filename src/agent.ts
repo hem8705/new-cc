@@ -25,6 +25,8 @@ const WRITE_TOOLS = new Set([
   'edit_file',
   'run_shell',
   'git_commit',
+  'start_background',
+  'stop_background',
 ]);
 
 export class Agent {
@@ -186,8 +188,12 @@ export function formatToolInput(name: string, input: unknown): string {
     case 'edit_file':
     case 'list_directory':
       return chalk.dim(String(inp.path ?? ''));
-    case 'run_shell':
-      return chalk.dim(String(inp.command ?? ''));
+    case 'run_shell': {
+      let detail = chalk.dim(String(inp.command ?? ''));
+      if (inp.session_id) detail += chalk.dim(` [session:${inp.session_id}]`);
+      if (inp.container) detail += chalk.dim(` [container:${inp.container}]`);
+      return detail;
+    }
     case 'search_files':
       return chalk.dim(`"${inp.pattern}" in ${inp.directory ?? '.'}`);
     case 'git_status':
@@ -195,6 +201,14 @@ export function formatToolInput(name: string, input: unknown): string {
     case 'git_commit':
     case 'git_log':
       return chalk.dim(inp.message ? `"${inp.message}"` : (inp.directory ?? '.'));
+    case 'start_background':
+      return chalk.dim(String(inp.command ?? ''));
+    case 'stop_background':
+    case 'get_background_output':
+      return chalk.dim(String(inp.id ?? ''));
+    case 'container_logs':
+    case 'list_containers':
+      return chalk.dim(String(inp.container ?? ''));
     default:
       return '';
   }

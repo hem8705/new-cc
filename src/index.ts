@@ -3,31 +3,35 @@ import chalk from 'chalk';
 import {
   ensureAnthropicApiKey,
   ensureOpenAIApiKey,
+  ensureGeminiApiKey,
+  getGeminiApiKey,
+  getOllamaHost,
   getConfig,
   saveConfig,
   getPermissionMode,
 } from './config';
 import { initClient, AnthropicProvider } from './anthropic';
 import { initOpenAIClient, OpenAIProvider } from './openai';
+import { GeminiProvider } from './gemini';
+import { OllamaProvider, isOllamaAvailable } from './ollama';
 import { Agent, createPermissionPrompt } from './agent';
 import { startRepl, createAgentCallbacks } from './repl';
 import { type ProviderName, getDefaultModel } from './provider';
-
-const DEFAULT_MODEL_CLAUDE = 'claude-sonnet-4-5';
-const DEFAULT_MODEL_OPENAI = 'gpt-4o';
 
 async function main() {
   const program = new Command();
 
   program
     .name('ncc')
-    .description('An agentic CLI coding assistant powered by Claude and OpenAI')
+    .description('An agentic CLI coding assistant powered by Claude, OpenAI, Gemini, and Ollama')
     .version('1.0.0')
     .option('-m, --model <model>', 'Model to use')
-    .option('-p, --provider <provider>', 'Provider to use: claude or openai', 'claude')
-    .option('--reset-key', 'Reset the stored API key for the active provider')
+    .option('-p, --provider <provider>', 'Provider: claude, openai, gemini, ollama', 'claude')
+    .option('--reset-key', 'Reset the stored Anthropic API key')
     .option('--reset-openai-key', 'Reset the stored OpenAI API key')
-    .option('--show-key', 'Show the currently configured API key (masked)')
+    .option('--reset-gemini-key', 'Reset the stored Gemini API key')
+    .option('--ollama-host <url>', 'Ollama host URL (default: http://localhost:11434)')
+    .option('--show-key', 'Show the currently configured API keys (masked)')
     .parse(process.argv);
 
   const opts = program.opts<{
@@ -35,13 +39,18 @@ async function main() {
     provider: string;
     resetKey?: boolean;
     resetOpenaiKey?: boolean;
+    resetGeminiKey?: boolean;
+    ollamaHost?: string;
     showKey?: boolean;
   }>();
 
   // Validate provider
   const providerArg = opts.provider.toLowerCase();
-  if (providerArg !== 'claude' && providerArg !== 'openai') {
-    console.error(chalk.red(`Unknown provider: ${opts.provider}. Use "claude" or "openai".`));
+  const validProviders: ProviderName[] = ['claude', 'openai', 'gemini', 'ollama'];
+  if (!validProviders.includes(providerArg as ProviderName)) {
+    console.error(
+      chalk.red(`Unknown provider: ${opts.provider}. Use: ${validProviders.join(', ')}.`),
+    );
     process.exit(1);
   }
   const providerName: ProviderName = providerArg as ProviderName;
@@ -51,75 +60,86 @@ async function main() {
     const config = getConfig();
     const anthropicKey = config?.anthropicApiKey ?? config?.apiKey ?? process.env.ANTHROPIC_API_KEY;
     const openaiKey = config?.openaiApiKey ?? process.env.OPENAI_API_KEY;
-    if (anthropicKey) {
-      const masked = anthropicKey.slice(0, 8) + '...' + anthropicKey.slice(-4);
-      console.log(`Anthropic API key: ${masked}`);
-    } else {
-      console.log('Anthropic API key: not configured');
-    }
-    if (openaiKey) {
-      const masked = openaiKey.slice(0, 8) + '...' + openaiKey.slice(-4);
-      console.log(`OpenAI API key: ${masked}`);
-    } else {
-      console.log('OpenAI API key: not configured');
-    }
+    const geminiKey = config?.geminiApiKey ?? process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY;
+    const ollamaHost = config?.ollamaHost ?? process.env.OLLAMA_HOST ?? 'http://localhost:11434';
+
+    const mask = (k: string) => k.slice(0, 8) + '...' + k.slice(-4);
+    console.log(`Anthropic: ${anthropicKey ? mask(anthropicKey) : 'not configured'}`);
+    console.log(`OpenAI:    ${openaiKey ? mask(openaiKey) : 'not configured'}`);
+    console.log(`Gemini:    ${geminiKey ? mask(geminiKey) : 'not configured'}`);
+    console.log(`Ollama:    ${ollamaHost} (no key required)`);
     process.exit(0);
   }
 
-  // Handle --reset-key (Anthropic)
+  // Handle key resets
   if (opts.resetKey) {
-    const rl = await import('readline');
-    const readline = rl.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await new Promise<string>((resolve) => {
-      readline.question('Enter new Anthropic API key: ', (ans) => {
-        readline.close();
-        resolve(ans.trim());
-      });
+    await resetKey('Anthropic', async (key) => {
+      const config = getConfig() ?? {};
+      saveConfig({ ...config, anthropicApiKey: key });
     });
-    if (!answer) {
-      console.error(chalk.red('No key provided. Aborting.'));
-      process.exit(1);
-    }
-    const config = getConfig() ?? {};
-    saveConfig({ ...config, anthropicApiKey: answer });
-    console.log(chalk.green('Anthropic API key updated successfully.'));
     process.exit(0);
   }
 
-  // Handle --reset-openai-key
   if (opts.resetOpenaiKey) {
-    const rl = await import('readline');
-    const readline = rl.createInterface({ input: process.stdin, output: process.stdout });
-    const answer = await new Promise<string>((resolve) => {
-      readline.question('Enter new OpenAI API key: ', (ans) => {
-        readline.close();
-        resolve(ans.trim());
-      });
+    await resetKey('OpenAI', async (key) => {
+      const config = getConfig() ?? {};
+      saveConfig({ ...config, openaiApiKey: key });
     });
-    if (!answer) {
-      console.error(chalk.red('No key provided. Aborting.'));
-      process.exit(1);
-    }
-    const config = getConfig() ?? {};
-    saveConfig({ ...config, openaiApiKey: answer });
-    console.log(chalk.green('OpenAI API key updated successfully.'));
     process.exit(0);
+  }
+
+  if (opts.resetGeminiKey) {
+    await resetKey('Gemini', async (key) => {
+      const config = getConfig() ?? {};
+      saveConfig({ ...config, geminiApiKey: key });
+    });
+    process.exit(0);
+  }
+
+  // Handle --ollama-host flag (persist to config)
+  if (opts.ollamaHost) {
+    const config = getConfig() ?? {};
+    saveConfig({ ...config, ollamaHost: opts.ollamaHost });
+    console.log(chalk.green(`Ollama host set to: ${opts.ollamaHost}`));
   }
 
   // Initialize the chosen provider
   let provider;
   let model: string;
 
-  if (providerName === 'openai') {
-    const apiKey = await ensureOpenAIApiKey();
-    initOpenAIClient(apiKey);
-    provider = new OpenAIProvider();
-    model = opts.model ?? DEFAULT_MODEL_OPENAI;
-  } else {
-    const apiKey = await ensureAnthropicApiKey();
-    initClient(apiKey);
-    provider = new AnthropicProvider();
-    model = opts.model ?? DEFAULT_MODEL_CLAUDE;
+  switch (providerName) {
+    case 'openai': {
+      const apiKey = await ensureOpenAIApiKey();
+      initOpenAIClient(apiKey);
+      provider = new OpenAIProvider();
+      model = opts.model ?? getDefaultModel('openai');
+      break;
+    }
+    case 'gemini': {
+      const apiKey = await ensureGeminiApiKey();
+      provider = new GeminiProvider(apiKey);
+      model = opts.model ?? getDefaultModel('gemini');
+      break;
+    }
+    case 'ollama': {
+      const host = opts.ollamaHost ?? getOllamaHost();
+      const available = await isOllamaAvailable(host);
+      if (!available) {
+        console.error(chalk.red(`Ollama is not reachable at ${host}.`));
+        console.error(chalk.dim('Make sure Ollama is running: https://ollama.com'));
+        process.exit(1);
+      }
+      provider = new OllamaProvider(host);
+      model = opts.model ?? getDefaultModel('ollama');
+      console.log(chalk.dim(`Connected to Ollama at ${host}`));
+      break;
+    }
+    default: {
+      const apiKey = await ensureAnthropicApiKey();
+      initClient(apiKey);
+      provider = new AnthropicProvider();
+      model = opts.model ?? getDefaultModel('claude');
+    }
   }
 
   const permissionMode = getPermissionMode();
@@ -127,6 +147,23 @@ async function main() {
   const agent = new Agent(model, provider, providerName, permissionMode, callbacks);
 
   await startRepl(agent);
+}
+
+async function resetKey(label: string, save: (key: string) => Promise<void>): Promise<void> {
+  const rl = await import('readline');
+  const readline = rl.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise<string>((resolve) => {
+    readline.question(`Enter new ${label} API key: `, (ans) => {
+      readline.close();
+      resolve(ans.trim());
+    });
+  });
+  if (!answer) {
+    console.error(chalk.red('No key provided. Aborting.'));
+    process.exit(1);
+  }
+  await save(answer);
+  console.log(chalk.green(`${label} API key updated successfully.`));
 }
 
 main().catch((err) => {

@@ -95,15 +95,20 @@ function toOpenAIMessages(messages: MessageParam[]): OpenAI.Chat.ChatCompletionM
   return result;
 }
 
-const SYSTEM_PROMPT = `You are an expert software engineer and coding assistant running inside a terminal. You have access to tools that let you read and edit files, run shell commands, search codebases, and use git. Be proactive: use tools to explore and understand before making changes. Always read a file before editing it. Be concise and direct.`;
+const SYSTEM_PROMPT =
+  'You are an expert software engineer and coding assistant running inside a terminal. ' +
+  'You have access to tools that let you read and edit files, run shell commands, search codebases, and use git. ' +
+  'Be proactive: use tools to explore and understand before making changes. Always read a file before editing it. ' +
+  'Be concise and direct.';
 
-export async function streamOpenAIMessage(
+// Shared streaming function — accepts any OpenAI-compatible client so Ollama can reuse it
+export async function streamWithClient(
+  client: OpenAI,
   model: string,
   messages: MessageParam[],
   tools: Tool[],
   callbacks: StreamCallbacks,
 ): Promise<StreamResult> {
-  const client = getOpenAIClient();
   const openaiTools = tools.map(toOpenAITool);
   const openaiMessages = toOpenAIMessages(messages);
 
@@ -145,14 +150,12 @@ export async function streamOpenAIMessage(
       for (const tc of delta.tool_calls) {
         const idx = tc.index;
         if (tc.id) {
-          // First chunk for this tool call
           partialToolCalls.set(idx, {
             id: tc.id,
             name: tc.function?.name ?? '',
             argsJson: tc.function?.arguments ?? '',
           });
         } else {
-          // Continuation chunk
           const partial = partialToolCalls.get(idx);
           if (partial) {
             if (tc.function?.name) partial.name += tc.function.name;
@@ -178,6 +181,15 @@ export async function streamOpenAIMessage(
   callbacks.onDone();
 
   return { stopReason, toolUses };
+}
+
+export async function streamOpenAIMessage(
+  model: string,
+  messages: MessageParam[],
+  tools: Tool[],
+  callbacks: StreamCallbacks,
+): Promise<StreamResult> {
+  return streamWithClient(getOpenAIClient(), model, messages, tools, callbacks);
 }
 
 export class OpenAIProvider implements LLMProvider {

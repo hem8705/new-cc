@@ -10,6 +10,8 @@ const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 export interface Config {
   anthropicApiKey?: string;
   openaiApiKey?: string;
+  geminiApiKey?: string;
+  ollamaHost?: string;
   /** Legacy field kept for backwards compatibility */
   apiKey?: string;
   defaultProvider?: ProviderName;
@@ -50,6 +52,41 @@ export function getOpenAIApiKey(): string | null {
 /** Returns the Anthropic key for backwards-compat callers */
 export function getApiKey(): string | null {
   return getAnthropicApiKey();
+}
+
+export function getGeminiApiKey(): string | null {
+  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
+  if (process.env.GOOGLE_API_KEY) return process.env.GOOGLE_API_KEY;
+  const config = getConfig();
+  return config?.geminiApiKey ?? null;
+}
+
+export function getOllamaHost(): string {
+  if (process.env.OLLAMA_HOST) return process.env.OLLAMA_HOST;
+  const config = getConfig();
+  return config?.ollamaHost ?? 'http://localhost:11434';
+}
+
+export async function ensureGeminiApiKey(): Promise<string> {
+  const existing = getGeminiApiKey();
+  if (existing) return existing;
+
+  console.log('No Gemini API key found.');
+  console.log('You can also set GEMINI_API_KEY or GOOGLE_API_KEY environment variable.');
+  console.log('');
+
+  const apiKey = await promptForApiKey('gemini' as ProviderName);
+  if (!apiKey) {
+    console.error('API key is required. Exiting.');
+    process.exit(1);
+  }
+
+  const config = getConfig() ?? {};
+  saveConfig({ ...config, geminiApiKey: apiKey });
+  console.log(`API key saved to ${CONFIG_FILE}`);
+  console.log('');
+
+  return apiKey;
 }
 
 export function getPermissionMode(): PermissionMode {

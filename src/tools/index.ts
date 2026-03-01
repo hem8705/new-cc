@@ -13,18 +13,31 @@ import { listDirTool } from './list-dir';
 import { shellTool } from './shell';
 import { searchFilesTool } from './search';
 import { gitStatusTool, gitDiffTool, gitCommitTool, gitLogTool } from './git';
+import { startBackgroundTool, stopBackgroundTool, listBackgroundTool, getBackgroundOutputTool } from './background';
+import { listContainersTool, containerLogsTool } from './docker-tools';
 
 export const ALL_TOOLS: AgentTool[] = [
+  // File operations
   readFileTool,
   writeFileTool,
   editFileTool,
   listDirTool,
+  // Shell & process management
   shellTool,
+  startBackgroundTool,
+  stopBackgroundTool,
+  listBackgroundTool,
+  getBackgroundOutputTool,
+  // Search
   searchFilesTool,
+  // Git
   gitStatusTool,
   gitDiffTool,
   gitCommitTool,
   gitLogTool,
+  // Docker
+  listContainersTool,
+  containerLogsTool,
 ];
 
 export const TOOL_MAP = new Map<string, AgentTool>(ALL_TOOLS.map((t) => [t.name, t]));

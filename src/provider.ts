@@ -1,7 +1,7 @@
 import type { Tool } from '@anthropic-ai/sdk/resources/messages';
 import type { MessageParam } from './anthropic';
 
-export type ProviderName = 'claude' | 'openai';
+export type ProviderName = 'claude' | 'openai' | 'gemini' | 'ollama';
 
 export interface StreamCallbacks {
   onText: (text: string) => void;
@@ -50,7 +50,41 @@ export const OPENAI_MODELS = [
   'o1-mini',
 ];
 
+export const GEMINI_MODELS = [
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-1.5-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-8b',
+];
+
+export const OLLAMA_MODELS = [
+  'qwen2.5:latest',
+  'qwen2.5-coder:latest',
+  'qwen2.5-coder:7b',
+  'qwen2.5-coder:14b',
+  'deepseek-r1:latest',
+  'deepseek-coder:latest',
+  'llama3.2:latest',
+  'llama3.1:latest',
+  'mistral:latest',
+  'codellama:latest',
+  'phi4:latest',
+  'gemma3:latest',
+];
+
+export const PROVIDER_LABELS: Record<ProviderName, string> = {
+  claude: 'Claude',
+  openai: 'OpenAI',
+  gemini: 'Gemini',
+  ollama: 'Ollama',
+};
+
 export function getDefaultModel(provider: ProviderName): string {
-  if (provider === 'openai') return 'gpt-4o';
-  return 'claude-sonnet-4-5';
+  switch (provider) {
+    case 'openai': return 'gpt-4o';
+    case 'gemini': return 'gemini-2.0-flash';
+    case 'ollama': return 'qwen2.5-coder:latest';
+    default: return 'claude-sonnet-4-5';
+  }
 }

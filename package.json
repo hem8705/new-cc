@@ -1,0 +1,31 @@
+{
+  "name": "new-cc",
+  "version": "1.0.0",
+  "description": "An agentic CLI coding assistant powered by Claude",
+  "main": "dist/index.js",
+  "bin": {
+    "cc": "./bin/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "ts-node src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "keywords": ["cli", "ai", "agent", "claude", "anthropic"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.78.0",
+    "chalk": "^5.6.2",
+    "commander": "^14.0.3",
+    "glob": "^13.0.6",
+    "marked": "^17.0.3",
+    "ora": "^9.3.0",
+    "simple-git": "^3.32.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.3",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.3"
+  }
+}

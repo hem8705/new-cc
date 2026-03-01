@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Executable shim (generated)
+bin/
+
+# Environment & secrets
+.env
+.env.*
+*.env
+!.env.example
+
+# API keys / config (never commit local config)
+config.json
+*.key
+*.pem
+*.p12
+*.pfx
+secrets/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs
+*.log
+npm-debug.log*
+
+# TypeScript cache
+*.tsbuildinfo

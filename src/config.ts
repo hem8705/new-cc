@@ -2,13 +2,19 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as readline from 'readline';
+import type { PermissionMode, ProviderName } from './provider';
 
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'agentcli');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
 
-interface Config {
-  apiKey: string;
-  model?: string;
+export interface Config {
+  anthropicApiKey?: string;
+  openaiApiKey?: string;
+  /** Legacy field kept for backwards compatibility */
+  apiKey?: string;
+  defaultProvider?: ProviderName;
+  defaultModel?: string;
+  permissionMode?: PermissionMode;
 }
 
 export function getConfig(): Config | null {
@@ -28,46 +34,97 @@ export function saveConfig(config: Config): void {
   fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), { mode: 0o600 });
 }
 
-export function getApiKey(): string | null {
-  // Env var takes priority
-  if (process.env.ANTHROPIC_API_KEY) {
-    return process.env.ANTHROPIC_API_KEY;
-  }
+export function getAnthropicApiKey(): string | null {
+  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
   const config = getConfig();
-  return config?.apiKey ?? null;
+  // Support legacy apiKey field
+  return config?.anthropicApiKey ?? config?.apiKey ?? null;
 }
 
-export async function promptForApiKey(): Promise<string> {
+export function getOpenAIApiKey(): string | null {
+  if (process.env.OPENAI_API_KEY) return process.env.OPENAI_API_KEY;
+  const config = getConfig();
+  return config?.openaiApiKey ?? null;
+}
+
+/** Returns the Anthropic key for backwards-compat callers */
+export function getApiKey(): string | null {
+  return getAnthropicApiKey();
+}
+
+export function getPermissionMode(): PermissionMode {
+  const config = getConfig();
+  return config?.permissionMode ?? 'always-ask';
+}
+
+export function savePermissionMode(mode: PermissionMode): void {
+  const config = getConfig() ?? {};
+  saveConfig({ ...config, permissionMode: mode });
+}
+
+function promptQuestion(question: string): Promise<string> {
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
   });
-
   return new Promise((resolve) => {
-    rl.question('Enter your Anthropic API key: ', (answer) => {
+    rl.question(question, (answer) => {
       rl.close();
       resolve(answer.trim());
     });
   });
 }
 
-export async function ensureApiKey(): Promise<string> {
-  const existing = getApiKey();
+export async function promptForApiKey(provider: ProviderName): Promise<string> {
+  const label = provider === 'openai' ? 'OpenAI' : 'Anthropic';
+  return promptQuestion(`Enter your ${label} API key: `);
+}
+
+export async function ensureAnthropicApiKey(): Promise<string> {
+  const existing = getAnthropicApiKey();
   if (existing) return existing;
 
   console.log('No Anthropic API key found.');
   console.log('You can also set ANTHROPIC_API_KEY environment variable.');
   console.log('');
 
-  const apiKey = await promptForApiKey();
+  const apiKey = await promptForApiKey('claude');
   if (!apiKey) {
     console.error('API key is required. Exiting.');
     process.exit(1);
   }
 
-  saveConfig({ apiKey });
+  const config = getConfig() ?? {};
+  saveConfig({ ...config, anthropicApiKey: apiKey });
   console.log(`API key saved to ${CONFIG_FILE}`);
   console.log('');
 
   return apiKey;
+}
+
+export async function ensureOpenAIApiKey(): Promise<string> {
+  const existing = getOpenAIApiKey();
+  if (existing) return existing;
+
+  console.log('No OpenAI API key found.');
+  console.log('You can also set OPENAI_API_KEY environment variable.');
+  console.log('');
+
+  const apiKey = await promptForApiKey('openai');
+  if (!apiKey) {
+    console.error('API key is required. Exiting.');
+    process.exit(1);
+  }
+
+  const config = getConfig() ?? {};
+  saveConfig({ ...config, openaiApiKey: apiKey });
+  console.log(`API key saved to ${CONFIG_FILE}`);
+  console.log('');
+
+  return apiKey;
+}
+
+/** Legacy function used by existing callers */
+export async function ensureApiKey(): Promise<string> {
+  return ensureAnthropicApiKey();
 }

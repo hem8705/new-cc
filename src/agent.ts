@@ -1,26 +1,80 @@
+import * as readline from 'readline';
 import chalk from 'chalk';
-import { MessageParam, streamMessage } from './anthropic';
+import type { MessageParam } from './anthropic';
+import type { LLMProvider, PermissionMode, ProviderName, StreamCallbacks } from './provider';
 import { getAnthropicTools, executeTool } from './tools/index';
+
+export type { PermissionMode };
 
 export type OnTextChunk = (text: string) => void;
 export type OnToolStart = (name: string, input: unknown) => void;
 export type OnToolEnd = (name: string, result: string) => void;
+export type OnPermissionRequest = (name: string, input: unknown) => Promise<boolean>;
 
 export interface AgentCallbacks {
   onTextChunk: OnTextChunk;
   onToolStart: OnToolStart;
   onToolEnd: OnToolEnd;
   onTurnEnd: () => void;
+  onPermissionRequest: OnPermissionRequest;
 }
+
+// Tools that are considered destructive/write operations
+const WRITE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'run_shell',
+  'git_commit',
+]);
 
 export class Agent {
   private history: MessageParam[] = [];
   private model: string;
+  private provider: LLMProvider;
+  private providerName: ProviderName;
+  private permissionMode: PermissionMode;
   private callbacks: AgentCallbacks;
 
-  constructor(model: string, callbacks: AgentCallbacks) {
+  constructor(
+    model: string,
+    provider: LLMProvider,
+    providerName: ProviderName,
+    permissionMode: PermissionMode,
+    callbacks: AgentCallbacks,
+  ) {
     this.model = model;
+    this.provider = provider;
+    this.providerName = providerName;
+    this.permissionMode = permissionMode;
     this.callbacks = callbacks;
+  }
+
+  getModel(): string {
+    return this.model;
+  }
+
+  getProviderName(): ProviderName {
+    return this.providerName;
+  }
+
+  getPermissionMode(): PermissionMode {
+    return this.permissionMode;
+  }
+
+  setModel(model: string): void {
+    this.model = model;
+  }
+
+  setProvider(provider: LLMProvider, providerName: ProviderName, model: string): void {
+    this.provider = provider;
+    this.providerName = providerName;
+    this.model = model;
+    // Clear history when switching providers as message formats differ
+    this.history = [];
+  }
+
+  setPermissionMode(mode: PermissionMode): void {
+    this.permissionMode = mode;
   }
 
   async send(userMessage: string): Promise<void> {
@@ -32,6 +86,18 @@ export class Agent {
     this.history = [];
   }
 
+  private async shouldAllowTool(name: string, input: unknown): Promise<boolean> {
+    const mode = this.permissionMode;
+    if (mode === 'always-allow') return true;
+    if (mode === 'allow-commands') {
+      // Allow read-only tools, ask for write/destructive tools
+      if (!WRITE_TOOLS.has(name)) return true;
+    }
+    // always-ask: prompt for everything
+    // allow-commands: prompt only for write tools
+    return this.callbacks.onPermissionRequest(name, input);
+  }
+
   private async runLoop(): Promise<void> {
     const tools = getAnthropicTools();
 
@@ -40,22 +106,24 @@ export class Agent {
       let assistantText = '';
       const toolUseBlocks: Array<{ id: string; name: string; input: unknown }> = [];
 
-      const { stopReason } = await streamMessage(
+      const streamCallbacks: StreamCallbacks = {
+        onText: (text) => {
+          assistantText += text;
+          this.callbacks.onTextChunk(text);
+        },
+        onToolUse: (id, name, input) => {
+          toolUseBlocks.push({ id, name, input });
+        },
+        onDone: () => {
+          this.callbacks.onTurnEnd();
+        },
+      };
+
+      const { stopReason } = await this.provider.streamMessage(
         this.model,
         this.history,
         tools,
-        {
-          onText: (text) => {
-            assistantText += text;
-            this.callbacks.onTextChunk(text);
-          },
-          onToolUse: (id, name, input) => {
-            toolUseBlocks.push({ id, name, input });
-          },
-          onDone: () => {
-            this.callbacks.onTurnEnd();
-          },
-        },
+        streamCallbacks,
       );
 
       // Build the assistant message with all content blocks
@@ -82,6 +150,18 @@ export class Agent {
       const toolResults: MessageParam['content'] = [];
 
       for (const tu of toolUseBlocks) {
+        const allowed = await this.shouldAllowTool(tu.name, tu.input);
+        if (!allowed) {
+          const deniedMsg = `Tool execution denied by user: ${tu.name}`;
+          this.callbacks.onToolEnd(tu.name, deniedMsg);
+          toolResults.push({
+            type: 'tool_result',
+            tool_use_id: tu.id,
+            content: deniedMsg,
+          });
+          continue;
+        }
+
         this.callbacks.onToolStart(tu.name, tu.input);
         const result = await executeTool(tu.name, tu.input);
         this.callbacks.onToolEnd(tu.name, result);
@@ -118,4 +198,41 @@ export function formatToolInput(name: string, input: unknown): string {
     default:
       return '';
   }
+}
+
+/** Create a readline-based permission prompt. Called when permission mode requires confirmation. */
+export function createPermissionPrompt(): OnPermissionRequest {
+  return async (name: string, input: unknown): Promise<boolean> => {
+    const detail = formatToolInput(name, input);
+    process.stdout.write(
+      chalk.yellow(`\n  Allow tool: ${chalk.bold(name)} ${detail}`) +
+        chalk.dim(' [y/N] '),
+    );
+
+    return new Promise((resolve) => {
+      // Temporarily use a one-shot readline read
+      const rl = readline.createInterface({
+        input: process.stdin,
+        output: process.stdout,
+        terminal: false,
+      });
+
+      let answered = false;
+
+      const onLine = (line: string) => {
+        if (answered) return;
+        answered = true;
+        rl.close();
+        const answer = line.trim().toLowerCase();
+        resolve(answer === 'y' || answer === 'yes');
+      };
+
+      rl.once('line', onLine);
+
+      // If stdin closes without answer, deny
+      rl.once('close', () => {
+        if (!answered) resolve(false);
+      });
+    });
+  };
 }

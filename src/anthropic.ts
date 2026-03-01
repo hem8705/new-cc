@@ -1,13 +1,10 @@
 import Anthropic from '@anthropic-ai/sdk';
+import type { LLMProvider, StreamCallbacks, StreamResult } from './provider';
 
 export type MessageParam = Anthropic.MessageParam;
 export type Tool = Anthropic.Tool;
 
-export interface StreamCallbacks {
-  onText: (text: string) => void;
-  onToolUse: (id: string, name: string, input: unknown) => void;
-  onDone: () => void;
-}
+export type { StreamCallbacks };
 
 let client: Anthropic | null = null;
 
@@ -25,7 +22,7 @@ export async function streamMessage(
   messages: MessageParam[],
   tools: Tool[],
   callbacks: StreamCallbacks,
-): Promise<{ stopReason: string; toolUses: Array<{ id: string; name: string; input: unknown }> }> {
+): Promise<StreamResult> {
   const anthropic = getClient();
 
   const toolUses: Array<{ id: string; name: string; input: unknown }> = [];
@@ -85,4 +82,15 @@ export async function streamMessage(
     stopReason: finalMessage.stop_reason ?? 'end_turn',
     toolUses,
   };
+}
+
+export class AnthropicProvider implements LLMProvider {
+  async streamMessage(
+    model: string,
+    messages: MessageParam[],
+    tools: Tool[],
+    callbacks: StreamCallbacks,
+  ): Promise<StreamResult> {
+    return streamMessage(model, messages, tools, callbacks);
+  }
 }

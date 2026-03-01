@@ -1,10 +1,10 @@
 {
   "name": "new-cc",
   "version": "1.0.0",
-  "description": "An agentic CLI coding assistant powered by Claude",
+  "description": "An agentic CLI coding assistant powered by Claude and OpenAI",
   "main": "dist/index.js",
   "bin": {
-    "cc": "./bin/cli.js"
+    "ncc": "./bin/cli.js"
   },
   "scripts": {
     "build": "tsc",
@@ -20,6 +20,7 @@
     "commander": "^14.0.3",
     "glob": "^13.0.6",
     "marked": "^17.0.3",
+    "openai": "^4.86.1",
     "ora": "^9.3.0",
     "simple-git": "^3.32.3"
   },

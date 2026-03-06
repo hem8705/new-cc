@@ -88,6 +88,14 @@ export class Agent {
     this.history = [];
   }
 
+  getHistory(): MessageParam[] {
+    return this.history;
+  }
+
+  setHistory(history: MessageParam[]): void {
+    this.history = history;
+  }
+
   private async shouldAllowTool(name: string, input: unknown): Promise<boolean> {
     const mode = this.permissionMode;
     if (mode === 'always-allow') return true;

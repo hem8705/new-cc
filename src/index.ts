@@ -17,6 +17,36 @@ import { OllamaProvider, isOllamaAvailable } from './ollama';
 import { Agent, createPermissionPrompt } from './agent';
 import { startRepl, createAgentCallbacks } from './repl';
 import { type ProviderName, getDefaultModel } from './provider';
+import { loadSession, listSessions } from './sessions';
+import type { LLMProvider } from './provider';
+
+async function initProviderByName(providerName: ProviderName): Promise<LLMProvider | null> {
+  switch (providerName) {
+    case 'openai': {
+      const apiKey = await ensureOpenAIApiKey();
+      initOpenAIClient(apiKey);
+      return new OpenAIProvider();
+    }
+    case 'gemini': {
+      const apiKey = await ensureGeminiApiKey();
+      return new GeminiProvider(apiKey);
+    }
+    case 'ollama': {
+      const host = getOllamaHost();
+      const available = await isOllamaAvailable(host);
+      if (!available) {
+        console.error(chalk.red(`Ollama is not reachable at ${host}.`));
+        return null;
+      }
+      return new OllamaProvider(host);
+    }
+    default: {
+      const apiKey = await ensureAnthropicApiKey();
+      initClient(apiKey);
+      return new AnthropicProvider();
+    }
+  }
+}
 
 async function main() {
   const program = new Command();
@@ -31,8 +61,65 @@ async function main() {
     .option('--reset-openai-key', 'Reset the stored OpenAI API key')
     .option('--reset-gemini-key', 'Reset the stored Gemini API key')
     .option('--ollama-host <url>', 'Ollama host URL (default: http://localhost:11434)')
-    .option('--show-key', 'Show the currently configured API keys (masked)')
-    .parse(process.argv);
+    .option('--show-key', 'Show the currently configured API keys (masked)');
+
+  // Resume subcommand
+  program
+    .command('resume [sessionId]')
+    .description('Resume a previous session')
+    .action(async (sessionId?: string) => {
+      if (!sessionId) {
+        // List available sessions
+        const sessions = listSessions();
+        if (sessions.length === 0) {
+          console.log(chalk.yellow('No saved sessions found.'));
+          process.exit(0);
+        }
+        console.log('');
+        console.log(chalk.bold('Saved sessions (most recent first):'));
+        for (const s of sessions) {
+          const date = new Date(s.updatedAt).toLocaleString();
+          console.log(`  ${chalk.cyan(s.id)}`);
+          console.log(chalk.dim(`    ${s.provider}:${s.model} | ${s.messageCount} messages | ${date}`));
+          console.log(chalk.dim(`    cwd: ${s.cwd}`));
+        }
+        console.log('');
+        console.log(chalk.dim('Usage: ncc resume <session-id>'));
+        process.exit(0);
+      }
+
+      const session = loadSession(sessionId);
+      if (!session) {
+        console.error(chalk.red(`Session not found: ${sessionId}`));
+        console.log(chalk.dim('Run `ncc resume` to see available sessions.'));
+        process.exit(1);
+      }
+
+      // Initialize the provider from the session
+      const provider = await initProviderByName(session.provider);
+      if (!provider) {
+        console.error(chalk.red(`Failed to initialize provider: ${session.provider}`));
+        process.exit(1);
+      }
+
+      const callbacks = createAgentCallbacks();
+      const agent = new Agent(
+        session.model,
+        provider,
+        session.provider,
+        session.permissionMode,
+        callbacks,
+      );
+
+      await startRepl(agent, { existingSession: session });
+    });
+
+  program.parse(process.argv);
+
+  // If a subcommand was run, don't continue to main flow
+  if (program.args.length > 0 && program.args[0] === 'resume') {
+    return;
+  }
 
   const opts = program.opts<{
     model?: string;

@@ -14,6 +14,7 @@ import {
   GEMINI_MODELS,
   OLLAMA_MODELS,
 } from './provider';
+import { createSession, saveSession, type SessionData } from './sessions';
 
 const TOOL_ICONS: Record<string, string> = {
   read_file: '📖',
@@ -50,7 +51,12 @@ function printHelp(): void {
   console.log(`  ${chalk.cyan('/models')}                  List available models for current provider`);
   console.log(`  ${chalk.cyan('/sessions')}                List active shell sessions`);
   console.log(`  ${chalk.cyan('/procs')}                   List background processes`);
-  console.log(`  ${chalk.cyan('/exit')}                    Exit the program`);
+  console.log(`  ${chalk.cyan('/exit')}                    Exit and save session`);
+  console.log('');
+  console.log(chalk.bold('Session resume:'));
+  console.log(`  When you exit, your session is saved with a UUID.`);
+  console.log(`  Resume with: ${chalk.cyan('ncc resume <uuid>')}`);
+  console.log(`  List saved sessions: ${chalk.cyan('ncc resume')}`);
   console.log('');
   console.log(chalk.bold('Permission modes') + chalk.dim(' (Shift+Tab to cycle):'));
   console.log(`  ${chalk.green('always-allow')}            Execute all tools without asking`);
@@ -106,7 +112,11 @@ export interface ReplContext {
   agent: Agent;
 }
 
-export async function startRepl(agent: Agent): Promise<void> {
+export interface StartReplOptions {
+  existingSession?: SessionData;
+}
+
+export async function startRepl(agent: Agent, options: StartReplOptions = {}): Promise<void> {
   readline.emitKeypressEvents(process.stdin);
 
   const rl = readline.createInterface({
@@ -114,6 +124,39 @@ export async function startRepl(agent: Agent): Promise<void> {
     output: process.stdout,
     terminal: true,
   });
+
+  // Create or use existing session
+  let currentSession: SessionData;
+  if (options.existingSession) {
+    currentSession = options.existingSession;
+    agent.setHistory(currentSession.history);
+    console.log(chalk.dim(`\nResumed session: ${currentSession.id}`));
+    console.log(chalk.dim(`  Created: ${new Date(currentSession.createdAt).toLocaleString()}`));
+    console.log(chalk.dim(`  Messages: ${currentSession.history.length}`));
+  } else {
+    currentSession = createSession(
+      agent.getProviderName(),
+      agent.getModel(),
+      agent.getPermissionMode(),
+    );
+  }
+
+  const saveAndExit = (code: number = 0): void => {
+    // Update session with current state before saving
+    currentSession.history = agent.getHistory();
+    currentSession.model = agent.getModel();
+    currentSession.provider = agent.getProviderName();
+    currentSession.permissionMode = agent.getPermissionMode();
+    
+    // Only save if there's history
+    if (currentSession.history.length > 0) {
+      saveSession(currentSession);
+      console.log(chalk.dim(`\nSession saved. Resume with:`));
+      console.log(chalk.cyan(`  ncc resume ${currentSession.id}`));
+    }
+    console.log(chalk.dim('Goodbye!'));
+    process.exit(code);
+  };
 
   printBanner(agent.getModel(), agent.getProviderName(), agent.getPermissionMode());
 
@@ -148,8 +191,12 @@ export async function startRepl(agent: Agent): Promise<void> {
 
   rl.on('close', () => {
     running = false;
-    console.log(chalk.dim('\nGoodbye!'));
-    process.exit(0);
+    saveAndExit(0);
+  });
+
+  // Handle Ctrl+C
+  process.on('SIGINT', () => {
+    rl.close();
   });
 
   while (running) {
@@ -170,9 +217,8 @@ export async function startRepl(agent: Agent): Promise<void> {
       switch (cmd) {
         case '/exit':
         case '/quit':
-          console.log(chalk.dim('Goodbye!'));
           rl.close();
-          process.exit(0);
+          saveAndExit(0);
           break;
         case '/clear':
           agent.clearHistory();

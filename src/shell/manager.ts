@@ -72,7 +72,3 @@ export const shellManager = new ShellManager();
 
 // Clean up on exit
 process.on('exit', () => shellManager.closeAll());
-process.on('SIGINT', () => {
-  shellManager.closeAll();
-  process.exit(0);
-});

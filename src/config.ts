@@ -113,7 +113,13 @@ function promptQuestion(question: string): Promise<string> {
 }
 
 export async function promptForApiKey(provider: ProviderName): Promise<string> {
-  const label = provider === 'openai' ? 'OpenAI' : 'Anthropic';
+  const labels: Record<ProviderName, string> = {
+    openai: 'OpenAI',
+    gemini: 'Gemini',
+    ollama: 'Ollama',
+    claude: 'Anthropic',
+  };
+  const label = labels[provider] ?? 'API';
   return promptQuestion(`Enter your ${label} API key: `);
 }
 

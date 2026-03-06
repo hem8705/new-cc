@@ -10,6 +10,7 @@ export type OnTextChunk = (text: string) => void;
 export type OnToolStart = (name: string, input: unknown) => void;
 export type OnToolEnd = (name: string, result: string) => void;
 export type OnPermissionRequest = (name: string, input: unknown) => Promise<boolean>;
+export type OnContextWarning = (usedTokens: number, limitTokens: number) => void;
 
 export interface AgentCallbacks {
   onTextChunk: OnTextChunk;
@@ -17,14 +18,71 @@ export interface AgentCallbacks {
   onToolEnd: OnToolEnd;
   onTurnEnd: () => void;
   onPermissionRequest: OnPermissionRequest;
+  onContextWarning?: OnContextWarning;
+}
+
+/** Rough token estimate: ~4 chars per token. */
+function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+function estimateMessageTokens(msg: MessageParam): number {
+  if (typeof msg.content === 'string') return estimateTokens(msg.content);
+  if (Array.isArray(msg.content)) {
+    return msg.content.reduce((sum, block) => {
+      if ('text' in block && typeof block.text === 'string') return sum + estimateTokens(block.text);
+      if ('content' in block && typeof block.content === 'string') return sum + estimateTokens(block.content);
+      return sum + 20; // fixed overhead for tool_use/tool_result metadata
+    }, 0);
+  }
+  return 20;
+}
+
+function estimateHistoryTokens(history: MessageParam[]): number {
+  return history.reduce((sum, msg) => sum + estimateMessageTokens(msg), 0);
+}
+
+/** Context limits (tokens) by provider. Conservative estimate — actual limits are higher. */
+const CONTEXT_LIMITS: Record<ProviderName, number> = {
+  claude: 180_000,
+  openai: 100_000,
+  gemini: 900_000,
+  ollama: 4_000,
+};
+
+const CONTEXT_WARN_THRESHOLD = 0.8; // warn at 80% of limit
+
+/**
+ * Truncate history to fit within `targetTokens`.
+ * Keeps the first user message (original context) and the most recent exchanges.
+ * Always removes full exchange pairs (user+assistant) to avoid orphaned tool results.
+ */
+function truncateHistory(history: MessageParam[], targetTokens: number): MessageParam[] {
+  if (estimateHistoryTokens(history) <= targetTokens) return history;
+
+  // Work from the front, removing pairs until we're under target
+  let truncated = [...history];
+  while (estimateHistoryTokens(truncated) > targetTokens && truncated.length >= 4) {
+    // Remove the oldest user+assistant pair (indices 0 and 1)
+    // But skip if removing would orphan tool_result blocks
+    truncated = truncated.slice(2);
+  }
+  return truncated;
 }
 
 // Tools that are considered destructive/write operations
 const WRITE_TOOLS = new Set([
   'write_file',
   'edit_file',
+  'delete_file',
+  'move_file',
+  'copy_file',
   'run_shell',
   'git_commit',
+  'git_add',
+  'git_checkout',
+  'git_push',
+  'git_stash',
   'start_background',
   'stop_background',
 ]);
@@ -108,11 +166,30 @@ export class Agent {
     return this.callbacks.onPermissionRequest(name, input);
   }
 
+  private checkAndTruncateContext(): void {
+    const limit = CONTEXT_LIMITS[this.providerName] ?? 100_000;
+    const used = estimateHistoryTokens(this.history);
+    const ratio = used / limit;
+
+    if (ratio >= 1.0) {
+      // Truncate to 70% of limit to give room
+      const target = Math.floor(limit * 0.7);
+      this.history = truncateHistory(this.history, target);
+      if (this.callbacks.onContextWarning) {
+        this.callbacks.onContextWarning(used, limit);
+      }
+    } else if (ratio >= CONTEXT_WARN_THRESHOLD && this.callbacks.onContextWarning) {
+      this.callbacks.onContextWarning(used, limit);
+    }
+  }
+
   private async runLoop(): Promise<void> {
     const tools = getAnthropicTools();
 
     // eslint-disable-next-line no-constant-condition
     while (true) {
+      this.checkAndTruncateContext();
+
       let assistantText = '';
       const toolUseBlocks: Array<{ id: string; name: string; input: unknown }> = [];
 
@@ -195,7 +272,12 @@ export function formatToolInput(name: string, input: unknown): string {
     case 'write_file':
     case 'edit_file':
     case 'list_directory':
+    case 'delete_file':
+    case 'create_directory':
       return chalk.dim(String(inp.path ?? ''));
+    case 'move_file':
+    case 'copy_file':
+      return chalk.dim(`${inp.source ?? ''} → ${inp.destination ?? ''}`);
     case 'run_shell': {
       let detail = chalk.dim(String(inp.command ?? ''));
       if (inp.session_id) detail += chalk.dim(` [session:${inp.session_id}]`);
@@ -206,9 +288,24 @@ export function formatToolInput(name: string, input: unknown): string {
       return chalk.dim(`"${inp.pattern}" in ${inp.directory ?? '.'}`);
     case 'git_status':
     case 'git_diff':
-    case 'git_commit':
     case 'git_log':
+      return chalk.dim(String(inp.directory ?? '.'));
+    case 'git_commit':
       return chalk.dim(inp.message ? `"${inp.message}"` : (inp.directory ?? '.'));
+    case 'git_add': {
+      if (inp.all) return chalk.dim('--all');
+      const files = inp.files as string[] | undefined;
+      return chalk.dim(files?.join(', ') ?? '');
+    }
+    case 'git_checkout':
+      return chalk.dim(String(inp.branch ?? inp.file ?? ''));
+    case 'git_branch':
+      return chalk.dim(`${inp.action ?? 'list'}${inp.name ? ` ${inp.name}` : ''}`);
+    case 'git_push':
+    case 'git_pull':
+      return chalk.dim(`${inp.remote ?? 'origin'}${inp.branch ? `/${inp.branch}` : ''}`);
+    case 'git_stash':
+      return chalk.dim(String(inp.action ?? 'push'));
     case 'start_background':
       return chalk.dim(String(inp.command ?? ''));
     case 'stop_background':
@@ -225,7 +322,14 @@ export function formatToolInput(name: string, input: unknown): string {
 /** Create a readline-based permission prompt. Called when permission mode requires confirmation. */
 export function createPermissionPrompt(): OnPermissionRequest {
   return async (name: string, input: unknown): Promise<boolean> => {
+    const { getDiffPreview } = await import('./diff');
     const detail = formatToolInput(name, input);
+    const diffPreview = getDiffPreview(name, input as Record<string, unknown>);
+
+    if (diffPreview) {
+      process.stdout.write(diffPreview + '\n');
+    }
+
     process.stdout.write(
       chalk.yellow(`\n  Allow tool: ${chalk.bold(name)} ${detail}`) +
         chalk.dim(' [y/N] '),

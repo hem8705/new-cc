@@ -1,8 +1,9 @@
 import * as readline from 'readline';
 import chalk from 'chalk';
 import { Agent, formatToolInput, createPermissionPrompt } from './agent';
-import type { AgentCallbacks } from './agent';
+import type { AgentCallbacks, OnContextWarning } from './agent';
 import { savePermissionMode } from './config';
+import { fileHistory } from './history';
 import {
   type PermissionMode,
   type ProviderName,
@@ -21,12 +22,22 @@ const TOOL_ICONS: Record<string, string> = {
   write_file: '✏️',
   edit_file: '✏️',
   list_directory: '📁',
+  delete_file: '🗑️',
+  move_file: '📦',
+  copy_file: '📋',
+  create_directory: '📁',
   run_shell: '⚡',
   search_files: '🔍',
   git_status: '🌿',
   git_diff: '🌿',
   git_commit: '🌿',
   git_log: '🌿',
+  git_add: '🌿',
+  git_checkout: '🌿',
+  git_branch: '🌿',
+  git_push: '🌿',
+  git_pull: '🌿',
+  git_stash: '🌿',
   start_background: '🚀',
   stop_background: '🛑',
   list_background: '📋',
@@ -45,6 +56,8 @@ function printHelp(): void {
   console.log(`  ${chalk.cyan('/help')}                    Show this help message`);
   console.log(`  ${chalk.cyan('/clear')}                   Clear conversation history`);
   console.log(`  ${chalk.cyan('/cwd')}                     Show current working directory`);
+  console.log(`  ${chalk.cyan('/undo')}                    Undo the last file change`);
+  console.log(`  ${chalk.cyan('/history')}                 Show recent file change history`);
   console.log(`  ${chalk.cyan('/model')}                   Show current model/provider`);
   console.log(`  ${chalk.cyan('/model <p>:<m>')}           Switch provider and model (e.g. /model gemini:gemini-2.0-flash)`);
   console.log(`  ${chalk.cyan('/model <m>')}               Switch model for current provider`);
@@ -229,6 +242,33 @@ export async function startRepl(agent: Agent, options: StartReplOptions = {}): P
         case '/cwd':
           console.log(chalk.dim(process.cwd()));
           break;
+        case '/undo': {
+          const result = fileHistory.undo();
+          if (!result) {
+            console.log(chalk.yellow('Nothing to undo.'));
+          } else {
+            console.log(chalk.green(`  ↩ ${result}`));
+          }
+          break;
+        }
+        case '/history': {
+          const snapshots = fileHistory.list();
+          if (snapshots.length === 0) {
+            console.log(chalk.dim('No file changes recorded this session.'));
+          } else {
+            console.log('');
+            console.log(chalk.bold('Recent file changes (newest first):'));
+            for (const s of snapshots.slice(0, 15)) {
+              const time = s.timestamp.toLocaleTimeString();
+              const wasNew = s.previousContent === null ? chalk.dim(' (new file)') : '';
+              console.log(`  ${chalk.cyan(s.toolName)} ${chalk.dim(time)}  ${s.path}${wasNew}`);
+            }
+            console.log('');
+            console.log(chalk.dim('Use /undo to revert the most recent change.'));
+            console.log('');
+          }
+          break;
+        }
         case '/help':
           printHelp();
           break;
@@ -425,6 +465,7 @@ async function initProvider(
 
 export function createAgentCallbacks(): AgentCallbacks {
   let inToolOutput = false;
+  let lastContextWarnRatio = 0;
 
   return {
     onTextChunk: (text: string) => {
@@ -465,5 +506,18 @@ export function createAgentCallbacks(): AgentCallbacks {
     },
 
     onPermissionRequest: createPermissionPrompt(),
+
+    onContextWarning: (used: number, limit: number) => {
+      const ratio = used / limit;
+      // Only warn once per 10% increase to avoid spam
+      if (ratio - lastContextWarnRatio < 0.1) return;
+      lastContextWarnRatio = ratio;
+      const pct = Math.round(ratio * 100);
+      if (ratio >= 1.0) {
+        console.log(chalk.red(`\n  ⚠ Context limit reached (~${used.toLocaleString()} / ${limit.toLocaleString()} tokens). Oldest messages trimmed.`));
+      } else {
+        console.log(chalk.yellow(`\n  ⚠ Context at ${pct}% (~${used.toLocaleString()} / ${limit.toLocaleString()} tokens). Consider /clear to free space.`));
+      }
+    },
   };
 }

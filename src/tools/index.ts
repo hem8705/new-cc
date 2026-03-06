@@ -10,9 +10,10 @@ export interface AgentTool {
 import { readFileTool } from './read-file';
 import { writeFileTool, editFileTool } from './write-file';
 import { listDirTool } from './list-dir';
+import { deleteFileTool, moveFileTool, copyFileTool, createDirectoryTool } from './file-ops';
 import { shellTool } from './shell';
 import { searchFilesTool } from './search';
-import { gitStatusTool, gitDiffTool, gitCommitTool, gitLogTool } from './git';
+import { gitStatusTool, gitDiffTool, gitCommitTool, gitLogTool, gitAddTool, gitCheckoutTool, gitBranchTool, gitPushTool, gitPullTool, gitStashTool } from './git';
 import { startBackgroundTool, stopBackgroundTool, listBackgroundTool, getBackgroundOutputTool } from './background';
 import { listContainersTool, containerLogsTool } from './docker-tools';
 
@@ -22,6 +23,10 @@ export const ALL_TOOLS: AgentTool[] = [
   writeFileTool,
   editFileTool,
   listDirTool,
+  deleteFileTool,
+  moveFileTool,
+  copyFileTool,
+  createDirectoryTool,
   // Shell & process management
   shellTool,
   startBackgroundTool,
@@ -35,6 +40,12 @@ export const ALL_TOOLS: AgentTool[] = [
   gitDiffTool,
   gitCommitTool,
   gitLogTool,
+  gitAddTool,
+  gitCheckoutTool,
+  gitBranchTool,
+  gitPushTool,
+  gitPullTool,
+  gitStashTool,
   // Docker
   listContainersTool,
   containerLogsTool,

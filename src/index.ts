@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
+import * as fs from 'fs';
 import {
   ensureAnthropicApiKey,
   ensureOpenAIApiKey,
@@ -9,6 +10,7 @@ import {
   getConfig,
   saveConfig,
   getPermissionMode,
+  type Config,
 } from './config';
 import { initClient, AnthropicProvider } from './anthropic';
 import { initOpenAIClient, OpenAIProvider } from './openai';
@@ -55,8 +57,10 @@ async function main() {
     .name('ncc')
     .description('An agentic CLI coding assistant powered by Claude, OpenAI, Gemini, and Ollama')
     .version('1.0.0')
+    .argument('[prompt]', 'Run a one-shot prompt and exit (non-interactive mode)')
     .option('-m, --model <model>', 'Model to use')
     .option('-p, --provider <provider>', 'Provider: claude, openai, gemini, ollama', 'claude')
+    .option('--file <path>', 'Read prompt from a file (non-interactive mode)')
     .option('--reset-key', 'Reset the stored Anthropic API key')
     .option('--reset-openai-key', 'Reset the stored OpenAI API key')
     .option('--reset-gemini-key', 'Reset the stored Gemini API key')
@@ -124,6 +128,7 @@ async function main() {
   const opts = program.opts<{
     model?: string;
     provider: string;
+    file?: string;
     resetKey?: boolean;
     resetOpenaiKey?: boolean;
     resetGeminiKey?: boolean;
@@ -131,8 +136,33 @@ async function main() {
     showKey?: boolean;
   }>();
 
+  // Collect one-shot prompt: positional arg, --file, or piped stdin
+  let oneShotPrompt: string | null = null;
+  const positionalArg = program.args[0];
+  if (positionalArg && positionalArg !== 'resume') {
+    oneShotPrompt = positionalArg;
+  } else if (opts.file) {
+    if (!fs.existsSync(opts.file)) {
+      console.error(chalk.red(`File not found: ${opts.file}`));
+      process.exit(1);
+    }
+    oneShotPrompt = fs.readFileSync(opts.file, 'utf-8').trim();
+  } else if (!process.stdin.isTTY) {
+    // Read from stdin pipe
+    oneShotPrompt = fs.readFileSync('/dev/stdin', 'utf-8').trim();
+  }
+
+  // Apply config defaults for provider and model when not explicitly set via CLI flags
+  const savedConfig: Config = getConfig() ?? {};
+  const providerFromConfig = savedConfig.defaultProvider;
+  const modelFromConfig = savedConfig.defaultModel;
+
+  // opts.provider has default 'claude' from Commander — check if it was explicitly set
+  const providerExplicit = process.argv.some((a) => a === '-p' || a === '--provider');
+  const resolvedProviderArg = providerExplicit ? opts.provider : (providerFromConfig ?? opts.provider);
+
   // Validate provider
-  const providerArg = opts.provider.toLowerCase();
+  const providerArg = resolvedProviderArg.toLowerCase();
   const validProviders: ProviderName[] = ['claude', 'openai', 'gemini', 'ollama'];
   if (!validProviders.includes(providerArg as ProviderName)) {
     console.error(
@@ -199,13 +229,13 @@ async function main() {
       const apiKey = await ensureOpenAIApiKey();
       initOpenAIClient(apiKey);
       provider = new OpenAIProvider();
-      model = opts.model ?? getDefaultModel('openai');
+      model = opts.model ?? modelFromConfig ?? getDefaultModel('openai');
       break;
     }
     case 'gemini': {
       const apiKey = await ensureGeminiApiKey();
       provider = new GeminiProvider(apiKey);
-      model = opts.model ?? getDefaultModel('gemini');
+      model = opts.model ?? modelFromConfig ?? getDefaultModel('gemini');
       break;
     }
     case 'ollama': {
@@ -217,7 +247,7 @@ async function main() {
         process.exit(1);
       }
       provider = new OllamaProvider(host);
-      model = opts.model ?? getDefaultModel('ollama');
+      model = opts.model ?? modelFromConfig ?? getDefaultModel('ollama');
       console.log(chalk.dim(`Connected to Ollama at ${host}`));
       break;
     }
@@ -225,13 +255,32 @@ async function main() {
       const apiKey = await ensureAnthropicApiKey();
       initClient(apiKey);
       provider = new AnthropicProvider();
-      model = opts.model ?? getDefaultModel('claude');
+      model = opts.model ?? modelFromConfig ?? getDefaultModel('claude');
     }
   }
 
   const permissionMode = getPermissionMode();
   const callbacks = createAgentCallbacks();
   const agent = new Agent(model, provider, providerName, permissionMode, callbacks);
+
+  if (oneShotPrompt) {
+    // Non-interactive: run single prompt and exit
+    process.stdout.write(chalk.bold.blue('Assistant: '));
+    try {
+      await agent.send(oneShotPrompt);
+    } catch (err: unknown) {
+      const error = err as { status?: number; message?: string };
+      console.log('');
+      if (error.status === 401) {
+        console.error(chalk.red('Authentication error: Invalid API key. Run with --reset-key to update it.'));
+      } else {
+        console.error(chalk.red(`Error: ${error.message ?? String(err)}`));
+      }
+      process.exit(1);
+    }
+    console.log('');
+    process.exit(0);
+  }
 
   await startRepl(agent);
 }

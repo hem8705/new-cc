@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { AgentTool } from './index';
+import { fileHistory } from '../history';
 
 interface WriteFileInput {
   path: string;
@@ -35,6 +36,7 @@ export const writeFileTool: AgentTool = {
     const input = rawInput as WriteFileInput;
     const filePath = path.resolve(input.path);
 
+    fileHistory.record(filePath, input.content, 'write_file');
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     fs.writeFileSync(filePath, input.content, 'utf-8');
 
@@ -90,6 +92,7 @@ export const editFileTool: AgentTool = {
       newContent = content.replace(input.old_string, input.new_string);
     }
 
+    fileHistory.record(filePath, newContent, 'edit_file');
     fs.writeFileSync(filePath, newContent, 'utf-8');
     return `Successfully edited ${filePath}`;
   },
